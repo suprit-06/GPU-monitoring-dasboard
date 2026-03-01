@@ -13,17 +13,18 @@ import {
 
 interface MetricsChartProps {
     data: Array<{ time: string; value: number }>;
+    color?: string;
 }
 
-export default function MetricsChart({ data }: MetricsChartProps) {
+export default function MetricsChart({ data, color = '#0071C5' }: MetricsChartProps) {
     return (
         <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={data}>
                     <defs>
                         <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#0071C5" stopOpacity={0.3} />
-                            <stop offset="95%" stopColor="#0071C5" stopOpacity={0} />
+                            <stop offset="5%" stopColor={color} stopOpacity={0.3} />
+                            <stop offset="95%" stopColor={color} stopOpacity={0} />
                         </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.05)" />
@@ -45,12 +46,12 @@ export default function MetricsChart({ data }: MetricsChartProps) {
                             borderRadius: '8px',
                             fontSize: '12px'
                         }}
-                        itemStyle={{ color: '#0071C5' }}
+                        itemStyle={{ color: color }}
                     />
                     <Area
                         type="monotone"
                         dataKey="value"
-                        stroke="#0071C5"
+                        stroke={color}
                         strokeWidth={3}
                         fillOpacity={1}
                         fill="url(#colorValue)"

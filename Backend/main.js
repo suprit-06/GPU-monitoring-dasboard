@@ -1,135 +1,145 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain } = require('electron');
 const path = require('path');
-const { exec } = require('child_process');
-const util = require('util');
-
-const execAsync = util.promisify(exec);
+const { execSync } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const { getGpuMetrics } = require('./hardware-service');
 
 let mainWindow;
 let tray;
-let metricsInterval;
+let isAppQuitting = false;
+let lastMetrics = {
+    utilization: 0,
+    dedicatedMemory: 0,
+    sharedMemory: 0,
+    name: 'Initializing...',
+    driverVersion: '0.0',
+    vendor: 'Universal'
+};
 
-// Hardware metrics fetching function identical to the API logic
-async function fetchHardwareMetrics() {
-    try {
-        const psCommand = `
-      $gpuMem = Get-CimInstance Win32_PerfFormattedData_GPU_GPUAdapterMemory | Measure-Object -Property DedicatedUsage, SharedUsage -Sum
-      $gpuUtil = Get-CimInstance Win32_PerfFormattedData_GPU_GPUEngine | Sort-Object UtilizationPercentage -Descending | Select-Object -First 1
-      $vc = Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion -First 1
+// Remote Bridge: Lightweight SSE & Static Server for Cross-Device Support
+const server = http.createServer((req, res) => {
+    if (req.url === '/api/metrics') {
+        res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            'Connection': 'keep-alive',
+            'Access-Control-Allow-Origin': '*'
+        });
 
-      @{
-        utilization = if ($gpuUtil) { [math]::Round($gpuUtil.UtilizationPercentage, 2) } else { 0 }
-        dedicatedMemory = [math]::Round($gpuMem.SumDedicatedUsage / 1MB, 2)
-        sharedMemory = [math]::Round($gpuMem.SumSharedUsage / 1MB, 2)
-        name = $vc.Name
-        driverVersion = $vc.DriverVersion
-      } | ConvertTo-Json -Compress
-    `;
-
-        const encodedCommand = Buffer.from(psCommand, 'utf16le').toString('base64');
-        const { stdout } = await execAsync(`powershell -NoProfile -EncodedCommand ${encodedCommand}`);
-        return JSON.parse(stdout);
-    } catch (error) {
-        console.error('Error fetching GPU metrics in main process:', error);
-        return {
-            utilization: 0,
-            dedicatedMemory: 0,
-            sharedMemory: 0,
-            name: 'Unknown GPU',
-            driverVersion: 'Unknown'
+        const sendMetrics = () => {
+            res.write(`data: ${JSON.stringify(lastMetrics)}\n\n`);
         };
+
+        const interval = setInterval(sendMetrics, 1000);
+        req.on('close', () => clearInterval(interval));
+        return;
     }
-}
+
+    // Serve static frontend files for remote viewing
+    let filePath = req.url === '/' ? '/index.html' : req.url;
+    const fullPath = path.join(__dirname, '../Frontend/out', filePath);
+
+    if (fs.existsSync(fullPath) && !fs.statSync(fullPath).isDirectory()) {
+        const ext = path.extname(fullPath);
+        const mimeTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.ico': 'image/x-icon', '.png': 'image/png' };
+        res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'text/plain' });
+        fs.createReadStream(fullPath).pipe(res);
+    } else {
+        res.writeHead(404);
+        res.end('Not Found');
+    }
+});
+
+server.listen(3001, '0.0.0.0', () => {
+    console.log('Universal Remote Bridge active on port 3001');
+});
 
 function createWindow() {
     mainWindow = new BrowserWindow({
         width: 1000,
-        height: 700,
-        show: false, // Don't show until ready-to-show
+        height: 750,
+        show: false,
+        backgroundColor: '#020617',
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
-            nodeIntegration: false,
             contextIsolation: true,
+            nodeIntegration: false
         },
-        icon: path.join(__dirname, '../public/favicon.ico'), // Make sure you have an icon
+        icon: path.join(__dirname, '../public/favicon.ico')
     });
 
-    // Load Next.js dev server or compiled static files
-    const isDev = !app.isPackaged;
-    if (isDev) {
+    if (!app.isPackaged) {
         mainWindow.loadURL('http://localhost:3000');
-        mainWindow.webContents.openDevTools();
     } else {
         mainWindow.loadFile(path.join(__dirname, '../Frontend/out/index.html'));
     }
 
-    mainWindow.once('ready-to-show', () => {
-        mainWindow.show();
-    });
+    mainWindow.once('ready-to-show', () => mainWindow.show());
 
-    // Handle close to hide to tray
     mainWindow.on('close', (event) => {
-        if (!app.isQuitting) {
+        if (!isAppQuitting) {
             event.preventDefault();
             mainWindow.hide();
         }
-        return false;
     });
+
+    return mainWindow;
 }
 
 function createTray() {
-    // Use a native icon or generate one if missing
-    // Note: Replace with actual path to an icon for production
-    tray = new Tray(path.join(__dirname, '../public/favicon.ico'));
+    const iconPath = path.join(__dirname, '../public/favicon.ico');
+    if (!fs.existsSync(iconPath)) return;
 
+    tray = new Tray(iconPath);
     const contextMenu = Menu.buildFromTemplate([
-        { label: 'Show Dashboard', click: () => mainWindow.show() },
+        { label: 'Show Monitor', click: () => mainWindow.show() },
         { type: 'separator' },
-        {
-            label: 'Quit', click: () => {
-                app.isQuitting = true;
-                app.quit();
-            }
-        }
+        { label: 'Exit', click: () => { isAppQuitting = true; app.quit(); } }
     ]);
 
-    tray.setToolTip('Intel GPU Monitor');
+    tray.setToolTip('Universal GPU Monitor');
     tray.setContextMenu(contextMenu);
-    tray.on('double-click', () => {
-        mainWindow.show();
-    });
+    tray.on('double-click', () => mainWindow.show());
 }
 
-function startMetricsLoop() {
-    metricsInterval = setInterval(async () => {
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
-            const metrics = await fetchHardwareMetrics();
-            mainWindow.webContents.send('gpu-metrics-update', metrics);
+// Optimized Monitoring Loop
+async function startAdaptiveMonitoring() {
+    let isMinimized = false;
+
+    mainWindow.on('minimize', () => { isMinimized = true; });
+    mainWindow.on('restore', () => { isMinimized = false; });
+    mainWindow.on('hide', () => { isMinimized = true; });
+    mainWindow.on('show', () => { isMinimized = false; });
+
+    const poll = async () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+
+        try {
+            const metrics = await getGpuMetrics();
+            if (metrics) {
+                lastMetrics = metrics;
+                if (mainWindow.webContents) {
+                    mainWindow.webContents.send('gpu-metrics-update', metrics);
+                }
+            }
+        } catch (e) {
+            console.error("Polling Error:", e);
         }
-    }, 1000);
+
+        const nextTick = isMinimized ? 5000 : 1000;
+        setTimeout(poll, nextTick);
+    };
+
+    poll();
 }
 
 app.whenReady().then(() => {
     createWindow();
-    // Wrap tray creation in a try-catch to prevent crash if icon does not exist yet
-    try {
-        createTray();
-    } catch (e) {
-        console.log("Could not create tray, checking icon path:", e.message);
-    }
-    startMetricsLoop();
-
-    app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    });
-});
-
-app.on('before-quit', () => {
-    clearInterval(metricsInterval);
+    createTray();
+    startAdaptiveMonitoring();
 });
 
 app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-        app.quit();
-    }
+    if (process.platform !== 'darwin') app.quit();
 });

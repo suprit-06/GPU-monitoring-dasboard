@@ -4,9 +4,10 @@ import { motion } from 'framer-motion';
 
 interface GpuGaugeProps {
     value: number;
+    color?: string;
 }
 
-export default function GpuGauge({ value }: GpuGaugeProps) {
+export default function GpuGauge({ value, color = '#0071C5' }: GpuGaugeProps) {
     const radius = 80;
     const circumference = 2 * Math.PI * radius;
     const offset = circumference - (value / 100) * circumference;
@@ -29,14 +30,14 @@ export default function GpuGauge({ value }: GpuGaugeProps) {
                     cy="96"
                     r={radius}
                     fill="transparent"
-                    stroke="#0071C5"
+                    stroke={color}
                     strokeWidth="12"
                     strokeDasharray={circumference}
                     initial={{ strokeDashoffset: circumference }}
                     animate={{ strokeDashoffset: offset }}
                     transition={{ duration: 1, ease: "easeOut" }}
                     strokeLinecap="round"
-                    className="intel-glow"
+                    style={{ filter: `drop-shadow(0 0 8px ${color})` }}
                 />
             </svg>
             <div className="absolute flex flex-col items-center">
