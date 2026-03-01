@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@theme {
+  --color-intel-blue: #0071C5;
+  --color-intel-light: #E5F2FF;
+}
+
+:root {
+  --background: #020617;
+  --foreground: #f8fafc;
+}
+
+body {
+  color: var(--foreground);
+  background: var(--background);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.glass-card {
+  background: rgba(15, 23, 42, 0.6);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+}
+
+.intel-glow {
+  box-shadow: 0 0 20px rgba(0, 113, 197, 0.3);
+}
+
+.neon-border-blue {
+  border-color: var(--color-intel-blue);
+  box-shadow: 0 0 10px rgba(0, 113, 197, 0.5);
+}
